@@ -83,9 +83,25 @@ PIDS = (
   (0x11, "papillon_pct", 1, lambda d: round(d[0] * 100 / 255, 1)),
 )
 SCAN_TIMEOUT = 30.
-# Au contact, le budget borne le temps pendant lequel openpilot n'est pas pret : une lecture
-# complete prend quelques secondes, quinze laissent de la marge sans faire attendre un trajet.
-IGNITION_SCAN_TIMEOUT = 15.
+
+# NE PAS lire au passage du contact, dans un sens ou dans l'autre. Essaye du 20 au 31 octobre
+# 2026, retire pour trois raisons mesurees :
+#
+# 1. La sirene. Prendre le panda demande d'arreter pandad ; le battement manque au bout de
+#    deux secondes, et si controls_allowed_countdown n'est pas encore retombe - il dure cinq
+#    secondes apres le dernier instant engage, panda/board/main.c:193 - le firmware pose
+#    siren_countdown = 3 et l'appareil sonne (main.c:219). D'ou des bips a l'arret de la
+#    voiture, quand on coupe le contact peu apres avoir roule engage.
+# 2. Rien a lire au contact coupe : les calculateurs s'endorment plus vite que la fenetre.
+#    Les 60 lignes « [coupure] » obtenues portent toutes « moteur eteint, rien a lire ».
+# 3. Le contact bat. Sur cette voiture le signal monte et descend plusieurs fois par nuit,
+#    voiture garee : 15 fronts de chaque sens dans un seul journal. Chaque front arretait
+#    pandad, ce qui consomme sur batterie et surtout rend la sentinelle aveugle a son
+#    declencheur CAN le temps du scan, puisqu'elle lit le flux de pandad.
+#
+# Le demarrage du manager reste donc la seule fenetre. Elle est imparfaite - contact coupe, et
+# le panda interne n'a pas toujours fini sa sequence - mais elle ne nuit a rien. Une reprise
+# viable devrait anti-rebondir le front montant et ne jamais toucher au front descendant.
 HANDOVER_DELAY = 1.0
 LETTERS = "PCBU"
 # "2026-03-24 14:46:14 (t+31s 3f2a1c9d) message"
@@ -235,13 +251,8 @@ def _fix_log_times() -> None:
     pass
 
 
-def pending_request() -> bool:
-  """Une demande a ete faite depuis l'ecran et n'a pas encore ete traitee."""
-  return os.path.exists(REQUEST_PATH)
-
-
 def request(action: str) -> None:
-  """'read' ou 'clear', traite au prochain demarrage du manager ou au prochain contact."""
+  """'read' ou 'clear', traite au prochain demarrage du manager."""
   try:
     with open(REQUEST_PATH, "w") as f:
       f.write(action)
@@ -302,46 +313,6 @@ def _scan(timeout: float, origine: str = "") -> None:
     pass
 
 
-def scan_on_ignition(timeout: float = IGNITION_SCAN_TIMEOUT) -> None:
-  """Lecture a chaque passage du contact, pour le suivi dans le temps.
-
-  Le demarrage du manager est la seule autre fenetre ou le panda est libre, et elle est
-  mauvaise deux fois : elle tombe contact coupe, et le panda interne n'a pas toujours fini sa
-  propre sequence. Sur le journal reel, 36 % des tentatives echouaient sur « moteur eteint »
-  et 21 % sur un panda indisponible, pour 36 % de releves utiles.
-
-  Au passage du contact les calculateurs repondent et le manager peut rendre le panda
-  proprement. Le front montant tient lieu de garde a l'arret : on ne met pas le contact d'une
-  voiture qui roule.
-
-  A chaque contact et non sur demande : le suivi du melange pauvre a besoin d'une serie dans
-  le temps, pas d'une mesure quand on y pense. Ce que ca coute est borne par `timeout` et
-  paye une fois par trajet. La correction long terme est la valeur apprise par le
-  calculateur : elle est donc lisible des le contact, moteur encore froid ou meme a l'arret -
-  ce qui compte sur un hybride rechargeable, ou le moteur thermique peut ne jamais demarrer.
-  La correction court terme, elle, ne vaut quelque chose que moteur tournant.
-  """
-  _scan(timeout, "contact")
-
-
-def scan_on_ignition_off(timeout: float = IGNITION_SCAN_TIMEOUT) -> None:
-  """Lecture au contact coupe : le seul moment ou les corrections valent quelque chose.
-
-  Mesure sur les deux premiers releves pris au contact mis : liquide a 16 et 18 °C pour un air
-  admis a 14 et 15, regime et charge nuls, collecteur a la pression atmospherique. Le moteur
-  thermique avait eu toute la nuit pour refroidir, et la correction long terme lue - 4,7 % -
-  est celle de la cellule de ralenti, pas celle du point ou le defaut se declenche.
-
-  Ici le moteur vient eventuellement de tourner : le liquide est encore chaud et la correction
-  est celle qui vient d'etre apprise en charge. La temperature du liquide sert de juge, au-dela
-  de 70 °C la ligne est exploitable. En dessous, le trajet s'est fait en electrique et la
-  ligne n'apprend rien - ce qui est une information en soi sur un hybride rechargeable.
-
-  Le delai ne coute rien ici, personne n'attend qu'openpilot soit pret. Le risque est a
-  l'autre bout : les calculateurs s'endorment vite contact coupe, et le journal dira si la
-  fenetre est trop courte - les lignes porteraient alors « moteur eteint ».
-  """
-  _scan(timeout, "coupure")
 
 
 def _read(uds) -> dict:
