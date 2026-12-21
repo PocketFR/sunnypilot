@@ -174,11 +174,15 @@ class MiciHomeLayout(Widget):
 
     # logo perso : sans fichier, l'accueil d'origine reste affiche
     self._logo_txt = None
+    # raylib_nb n'a pas load_texture : meme chemin que gui_app, image puis texture
     if os.path.exists(LOGO_PATH):
-      txt = rl.load_texture(LOGO_PATH)
-      if txt.id != 0:
-        rl.set_texture_filter(txt, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-        self._logo_txt = txt
+      image = rl.load_image(LOGO_PATH)
+      if image.width > 0:
+        txt = rl.load_texture_from_image(image)
+        rl.unload_image(image)
+        if txt.id != 0:
+          rl.set_texture_filter(txt, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+          self._logo_txt = txt
 
     self._wake_pending = True  # greet on boot
     self._wake_start: float | None = None
