@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import math
+import os
 
 from openpilot.cereal import log
 import raylib_nb as rl
@@ -17,6 +18,13 @@ from openpilot.common.version import RELEASE_BRANCHES
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
 ALERTS_ZONE_WIDTH = 180
+
+# logo perso, a la place du titre et de la version
+LOGO_PATH = "/data/aperture_ui.png"
+LOGO_RESERVED_HEIGHT = 70  # place reservee : barre d'icones + commit en bas
+LOGO_TINT = rl.WHITE  # rl.Color(255, 255, 255, 180) pour tamiser
+COMMIT_FONT_SIZE = 24
+COMMIT_MARGIN_BOTTOM = 4
 
 # wake animation: (start, duration, slide distance) in seconds and px
 WAKE_TITLE = (0.0, 0.8, 44)
@@ -147,7 +155,6 @@ class MiciHomeLayout(Widget):
     self._alerts_pill = AlertsPill()
 
     self._status_bar_layout = HBoxLayout([
-      IconWidget("icons_mici/settings.png", (48, 48), opacity=0.9),
       NetworkIcon(),
       self._usb_icon,
       self._chestnut_icon,
@@ -162,7 +169,16 @@ class MiciHomeLayout(Widget):
     self._large_version_label = UnifiedLabel("", font_size=64, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
     self._date_label = UnifiedLabel("", font_size=36, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
     self._branch_label = UnifiedLabel("", font_size=36, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, scroll=True)
-    self._version_commit_label = UnifiedLabel("", font_size=36, text_color=rl.GRAY, font_weight=FontWeight.ROMAN, max_width=480, wrap_text=False)
+    self._version_commit_label = UnifiedLabel("", font_size=COMMIT_FONT_SIZE, text_color=rl.GRAY, font_weight=FontWeight.ROMAN,
+                                              max_width=480, wrap_text=False)
+
+    # logo perso : sans fichier, l'accueil d'origine reste affiche
+    self._logo_txt = None
+    if os.path.exists(LOGO_PATH):
+      txt = rl.load_texture(LOGO_PATH)
+      if txt.id != 0:
+        rl.set_texture_filter(txt, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+        self._logo_txt = txt
 
     self._wake_pending = True  # greet on boot
     self._wake_start: float | None = None
@@ -220,6 +236,25 @@ class MiciHomeLayout(Widget):
       self._wake_pending = False
       self._wake_start = rl.get_time()
 
+    if self._logo_txt is not None:
+      self._render_logo()
+    else:
+      self._render_title()
+
+    self._render_status_bar()
+
+  def _render_logo(self):
+    # ***** logo perso centre, qui apparait comme le titre d'origine *****
+    progress = self._wake_progress(*WAKE_TITLE[:2])
+    scale = min((self.rect.width - 2 * HOME_PADDING) / self._logo_txt.width,
+                (self.rect.height - LOGO_RESERVED_HEIGHT) / self._logo_txt.height)
+    logo_w, logo_h = self._logo_txt.width * scale, self._logo_txt.height * scale
+    logo_x = self.rect.x + (self.rect.width - logo_w) / 2
+    logo_y = self.rect.y + (self.rect.height - logo_h) / 2 + WAKE_TITLE[2] * (1.0 - progress) ** 3
+    rl.draw_texture_ex(self._logo_txt, rl.Vector2(logo_x, logo_y), 0.0, scale, LOGO_TINT)
+    self._fade_in(rl.Rectangle(self.rect.x, logo_y, self.rect.width, logo_h), progress)
+
+  def _render_title(self):
     # TODO: why is there extra space here to get it to be flush?
     text_pos = rl.Vector2(self.rect.x - 2 + HOME_PADDING, self.rect.y - 16)
     title_progress = self._wake_progress(*WAKE_TITLE[:2])
@@ -256,6 +291,7 @@ class MiciHomeLayout(Widget):
       version_h = self._date_label.font_size * (1 if release_branch else 2) + 7
       self._fade_in(rl.Rectangle(self.rect.x, version_y, self.rect.width, version_h), version_progress)
 
+  def _render_status_bar(self):
     # ***** Center-aligned bottom section icons *****
     usb_connected = ui_state.usb_connected
     usb_unknown = ui_state.usb_unknown
@@ -289,3 +325,11 @@ class MiciHomeLayout(Widget):
         self._fade_in(rect, self._wake_progress(WAKE_ICONS_START + i * WAKE_ICON_STAGGER, WAKE_ICON_DURATION))
       if self._wake_progress(WAKE_ICONS_START + len(icons) * WAKE_ICON_STAGGER, WAKE_ICON_DURATION) >= 1.0:
         self._wake_start = None
+
+    # ***** commit (bas a droite, dessine en dernier pour rester au-dessus) *****
+    if self._logo_txt is not None and self._version_text is not None:
+      self._version_commit_label.set_text(self._version_text[2])
+      commit_x = self.rect.x + self.rect.width - self._version_commit_label.text_width - HOME_PADDING
+      commit_y = self.rect.y + self.rect.height - COMMIT_FONT_SIZE - COMMIT_MARGIN_BOTTOM
+      self._version_commit_label.set_position(commit_x, commit_y)
+      self._version_commit_label.render()
