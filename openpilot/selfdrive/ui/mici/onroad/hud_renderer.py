@@ -84,6 +84,9 @@ def _draw_text(font: rl.Font, text: str, pos: rl.Vector2, size: int, alpha: floa
 
 
 class HudRenderer(Widget):
+  # wheel color per status, faded by StatusFade; statuses left out fall back as StatusFade.color says
+  WHEEL_STATUS_COLORS = {UIStatus.ENGAGED: WHEEL_GREEN, UIStatus.OVERRIDE: WHEEL_WHITE, UIStatus.DISENGAGED: WHEEL_WHITE}
+
   def __init__(self):
     super().__init__()
     """Initialize the HUD renderer."""
@@ -122,6 +125,10 @@ class HudRenderer(Widget):
     self._set_speed_alpha = 0.0
     self._personality_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._chestnut_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+
+  def _wheel_status_colors(self) -> dict[UIStatus, rl.Color]:
+    """Wheel color per status for this frame. Overridden to color by more than the status."""
+    return self.WHEEL_STATUS_COLORS
 
   def set_wheel_critical_icon(self, critical: bool):
     """Set the wheel icon to critical or normal state."""
@@ -216,7 +223,7 @@ class HudRenderer(Widget):
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     engaged = self._status.weight(UIStatus.ENGAGED) + self._status.weight(UIStatus.LAT_ONLY)
     critical = self._wheel_critical_filter.update(self._show_wheel_critical) * engaged
-    status_color = self._status.color({UIStatus.ENGAGED: WHEEL_GREEN, UIStatus.OVERRIDE: WHEEL_WHITE, UIStatus.DISENGAGED: WHEEL_WHITE})
+    status_color = self._status.color(self._wheel_status_colors())
     wheel_color = lerp_color(status_color, WHEEL_ORANGE, critical)
     wheel_txt = self._txt_wheel
 
