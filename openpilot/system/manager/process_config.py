@@ -12,12 +12,27 @@ from openpilot.common.hardware.hw import Paths
 from openpilot.sunnypilot.mapd.mapd_manager import MAPD_PATH
 
 from openpilot.sunnypilot.models.helpers import get_active_model_runner
+from openpilot.sunnypilot.selfdrive.sentinel import state as sentinel_state
 from openpilot.sunnypilot.sunnylink.utils import sunnylink_need_register, sunnylink_ready, use_sunnylink_uploader
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
 
 def driverview(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started or params.get_bool("IsDriverViewEnabled")
+
+def not_sentinel(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return not sentinel(started, params, CP)
+
+def sentinel(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # mode sentinelle : arme depuis l'ecran, et seulement voiture a l'arret. L'etat tient
+  # dans un fichier et non dans un parametre : l'appareil tourne une version precompilee,
+  # ou une cle ajoutee a params_keys.h est inconnue (voir sentinel/state.py).
+  return sentinel_state.is_armed() and not started
+
+def sentinel_recording(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # L'encodeur materiel, uniquement pendant un evenement de la sentinelle : voir
+  # state.mark_recording. Hors evenement il est arrete, et ne coute rien a la batterie.
+  return sentinel(started, params, CP) and sentinel_state.is_recording()
 
 def notcar(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and CP.notCar
@@ -113,11 +128,14 @@ procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", always_run),
 
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
-  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
+  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], or_(only_onroad, sentinel_recording)),
   NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(livestream, notcar)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 
-  NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(driverview, livestream), enabled=not WEBCAM),
+  NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(or_(driverview, livestream), sentinel), enabled=not WEBCAM),
+  # restart_if_crash : une surveillance qui meurt en pleine nuit et ne revient pas ne
+  # surveille plus rien, et rien ne le signale (voir system/manager/process.py).
+  PythonProcess("sentineld", "openpilot.sunnypilot.selfdrive.sentinel.sentineld", sentinel, restart_if_crash=True),
   PythonProcess("webcamerad", "openpilot.system.camerad.webcam.camerad", driverview, enabled=WEBCAM),
   PythonProcess("proclogd", "openpilot.system.proclogd", only_onroad, enabled=platform.system() != "Darwin"),
   PythonProcess("journald", "openpilot.system.journald", only_onroad, platform.system() != "Darwin"),
@@ -129,8 +147,12 @@ procs = [
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
 
-  PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
-  PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run),
+  # sensord en veille aussi : l'accelerometre du comma est colle au pare-brise, c'est le
+  # seul capteur qui sente un choc sur la carrosserie. Le bus CAN, lui, dort a ce moment-la.
+  PythonProcess("sensord", "openpilot.system.sensord.sensord", or_(only_onroad, sentinel), enabled=not PC),
+  # pendant la veille, pas d'interface : l'ecran reste noir et le seul moyen de
+  # desarmer est de demarrer le moteur, qui fait office d'authentification
+  PythonProcess("ui", "openpilot.selfdrive.ui.ui", not_sentinel),
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview),
   PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", only_onroad),
   NativeProcess("_pandad", "openpilot/selfdrive/pandad", ["./pandad"], always_run, enabled=False),
